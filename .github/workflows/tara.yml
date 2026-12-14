@@ -16,8 +16,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python bot.py
-      - run: |
+      - name: Taramayı Çalıştır
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+        run: python bot.py
+      - name: Hafızayı Kaydet
+        run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add bildirilenler.json || true
