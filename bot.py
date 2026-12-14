@@ -10,11 +10,11 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- GÖRSELDEKİ SİSTEME UYARLANMIŞ KRİTERLER ---
+# --- SİSTEM KRİTERLERİ (CANLI + BUGÜN & YARIN MAÇLARI) ---
 MIN_PARA_MS = 15000          # Maç Sonucu için minimum toplam tutar (€)
 MIN_PARA_YAN_PAZAR = 5000    # Alt/Üst ve KG Var için minimum toplam tutar (€)
 MIN_YUZDE = 80.0             # Toplam paranın en az %80'i tek yerde olmalı
-MIN_ORAN = 1.20              # 1.23 gibi sert düşmüş oranları da yakalamak için 1.20 yapıldı
+MIN_ORAN = 1.20              # Minimum oynanabilir oran
 MAX_ORAN = 4.50              # Maksimum oynanabilir oran
 MIN_ORAN_DUSUS_YUZDESI = 5.0 # Oran açılışa göre en az %5 düşmüş olmalı
 EK_GIRIS_ESIGI = 3000        # Önceki taramaya göre en az +3.000 € yeni para girerse EK GİRİŞ atar
@@ -96,7 +96,10 @@ def veri_getir(url):
         return []
 
 if __name__ == "__main__":
-    tr_simdi = datetime.now(timezone(timedelta(hours=3)))
+    tr_tz = timezone(timedelta(hours=3))
+    tr_simdi = datetime.now(tr_tz)
+    bugun_tarih = tr_simdi.date()
+    yarin_tarih = (tr_simdi + timedelta(days=1)).date()
     saat_etiketi = tr_simdi.strftime("%Y-%m-%d_%H")
     
     hafiza = hafiza_yukle()
@@ -121,9 +124,27 @@ if __name__ == "__main__":
         pazar = mac.get("n", "Match Odds")
         toplam_para = mac.get("v", 0)
         canli_mi = mac.get("l", 0)
+        baslangic_utc = mac.get("ce", "")
 
         if toplam_para <= 0:
             continue
+
+        # --- BUGÜN VE YARIN TARİH FİLTRESİ ---
+        mac_saat_etiketi = "Canlı"
+        if baslangic_utc:
+            try:
+                dt_utc = datetime.fromisoformat(baslangic_utc.replace("Z", "+00:00"))
+                dt_tr = dt_utc.astimezone(tr_tz)
+                mac_tarihi = dt_tr.date()
+                
+                # Canlı değilse ve maç bugün veya yarın değilse (örn: 18.12 ise) atla!
+                if canli_mi != 1 and mac_tarihi not in (bugun_tarih, yarin_tarih):
+                    continue
+                    
+                gun_adi = "Bugün" if mac_tarihi == bugun_tarih else ("Yarın" if mac_tarihi == yarin_tarih else dt_tr.strftime("%d.%m"))
+                mac_saat_etiketi = f"{gun_adi} {dt_tr.strftime('%H:%M')}"
+            except Exception:
+                pass
 
         gerekli_para = MIN_PARA_MS if pazar == "Match Odds" else MIN_PARA_YAN_PAZAR
 
@@ -136,7 +157,6 @@ if __name__ == "__main__":
             anahtar = f"{iid}_{taraf}"
             yeni_tarama_paralar[anahtar] = girilen_para
             
-            # Son 5 dakikada giren taze para
             eski_para = onceki_tarama.get(anahtar, 0)
             yeni_giris = (girilen_para - eski_para) if eski_para > 0 else girilen_para
 
@@ -153,11 +173,10 @@ if __name__ == "__main__":
             if girilen_para >= gerekli_para and yuzde >= MIN_YUZDE:
                 son_bildirilen = bildirilenler.get(anahtar, 0)
                 
-                # İlk kez yakalandıysa VEYA üzerine +3.000 € daha ek giriş olduysa bildir
                 if son_bildirilen == 0 or (girilen_para - son_bildirilen) >= EK_GIRIS_ESIGI:
                     bildirilenler[anahtar] = girilen_para
                     
-                    baslik_durum = "CANLI ANİ GİRİŞ" if canli_mi == 1 else "MAÇ ÖNÜ ANİ GİRİŞ"
+                    baslik_durum = "CANLI ANİ GİRİŞ" if canli_mi == 1 else f"MAÇ ÖNÜ ({mac_saat_etiketi})"
                     ek_etiket = " · EK GİRİŞ" if son_bildirilen > 0 else ""
                     turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep, canli_mi)
                     
@@ -173,7 +192,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Son taramada {len(tekil_maclar)} pazar incelendi, takip sürüyor.")
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Canlı, Bugün ve Yarın maçları taranıyor.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
