@@ -7,17 +7,17 @@ from datetime import datetime, timezone, timedelta
 
 ssl_ayari = ssl._create_unverified_context()
 
-# Şifreyi güvenli kasadan (GitHub Secrets) otomatik okur
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- HAFTA İÇİ & HAFTA SONU UYUMLU AKILLI KRİTERLER ---
-MIN_PARA_MS = 15000          # Maç Sonucu için tek tarafa en az 15.000 €
-MIN_PARA_YAN_PAZAR = 5000    # Alt/Üst ve KG Var için tek tarafa en az 5.000 €
+# --- GÖRSELDEKİ SİSTEME UYARLANMIŞ KRİTERLER ---
+MIN_PARA_MS = 15000          # Maç Sonucu için minimum toplam tutar (€)
+MIN_PARA_YAN_PAZAR = 5000    # Alt/Üst ve KG Var için minimum toplam tutar (€)
 MIN_YUZDE = 80.0             # Toplam paranın en az %80'i tek yerde olmalı
-MIN_ORAN = 1.40              # 1.40 altı ölü oranları ele
-MAX_ORAN = 4.50              # 4.50 üstü uçuk oranları ele
-MIN_ORAN_DUSUS_YUZDESI = 3.0 # Oran açılışa göre en az %3 düşmüş olmalı
+MIN_ORAN = 1.20              # 1.23 gibi sert düşmüş oranları da yakalamak için 1.20 yapıldı
+MAX_ORAN = 4.50              # Maksimum oynanabilir oran
+MIN_ORAN_DUSUS_YUZDESI = 5.0 # Oran açılışa göre en az %5 düşmüş olmalı
+EK_GIRIS_ESIGI = 3000        # Önceki taramaya göre en az +3.000 € yeni para girerse EK GİRİŞ atar
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -42,7 +42,6 @@ def hafiza_kaydet(veri):
 
 def telegram_gonder(mesaj):
     if not TELEGRAM_TOKEN:
-        print("[Hata]: TELEGRAM_TOKEN kasadan okunamadı!")
         return
     try:
         ana_sunucu = "https://" + "api." + "telegram.org"
@@ -54,27 +53,27 @@ def telegram_gonder(mesaj):
         }).encode("utf-8")
         req = urllib.request.Request(api_adresi, data=veri)
         urllib.request.urlopen(req, timeout=10, context=ssl_ayari)
-        print("Telegram mesajı başarıyla gönderildi.")
     except Exception as e:
         print(f"[Telegram Hatası]: {e}")
 
-def secimi_turkcelestir(pazar, taraf, ev_sahibi, deplasman):
+def secimi_turkcelestir(pazar, taraf, ev_sahibi, deplasman, canli_mi):
+    on_ek = "Canlı " if canli_mi == 1 else ""
     if pazar == "Match Odds":
         if taraf == "1":
-            return f"MS 1 ({ev_sahibi})"
+            return f"{on_ek}MS 1 ({ev_sahibi})"
         elif taraf == "2":
-            return f"MS 2 ({deplasman})"
+            return f"{on_ek}MS 2 ({deplasman})"
         else:
-            return "MS X (Beraberlik)"
+            return f"{on_ek}MS X (Beraberlik)"
     elif "Over/Under" in pazar:
         gol = pazar.replace("Over/Under ", "").replace(" Goals", "")
-        yon = "ÜST" if taraf == "Over" else "ALT"
-        return f"{gol} {yon}"
+        yon = "Üst" if taraf == "Over" else "Alt"
+        return f"{on_ek}{gol} {yon}"
     elif pazar == "Both teams to Score?":
-        return "KG VAR" if taraf == "Yes" else "KG YOK"
-    return f"{pazar} -> {taraf}"
+        return f"{on_ek}KG Var" if taraf == "Yes" else f"{on_ek}KG Yok"
+    return f"{on_ek}{pazar} ({taraf})"
 
-def url_olustur(tip="canli"):
+def url_olustur(tip="canli", sayfa=1):
     tr_saati = datetime.now(timezone(timedelta(hours=3)))
     bugun = tr_saati.strftime("%Y-%m-%d")
     live_param = "true" if tip == "canli" else "false"
@@ -83,7 +82,7 @@ def url_olustur(tip="canli"):
     return (
         f"https://betwatch.fr{yol}?"
         f"live_only={live_param}&prematch_only={prematch_param}&finished_only=false"
-        f"&favorite_only=false&utc=3&step=1&date={bugun}"
+        f"&favorite_only=false&utc=3&step={sayfa}&date={bugun}"
         f"&order_by_time=false&not_countries=&not_leagues="
     )
 
@@ -93,22 +92,24 @@ def veri_getir(url):
         with urllib.request.urlopen(req, timeout=15, context=ssl_ayari) as yanit:
             veri = json.loads(yanit.read().decode("utf-8"))
             return veri.get("data", [])
-    except Exception as e:
-        print(f"[Veri Hatası]: {e}")
+    except Exception:
         return []
 
 if __name__ == "__main__":
     tr_simdi = datetime.now(timezone(timedelta(hours=3)))
     saat_etiketi = tr_simdi.strftime("%Y-%m-%d_%H")
     
-    bildirilenler = hafiza_yukle()
-    tum_ham_veri = []
+    hafiza = hafiza_yukle()
+    onceki_tarama = hafiza.get("son_tarama_paralar", {})
+    bildirilenler = hafiza.get("bildirilenler", {})
+    yeni_tarama_paralar = {}
     
-    tum_ham_veri.extend(veri_getir(url_olustur("canli")))
-    tum_ham_veri.extend(veri_getir(url_olustur("mac_onu")))
+    tum_ham_veri = []
+    tum_ham_veri.extend(veri_getir(url_olustur("canli", 1)))
+    tum_ham_veri.extend(veri_getir(url_olustur("mac_onu", 1)))
     
     tekil_maclar = {mac["iid"]: mac for mac in tum_ham_veri}.values()
-    print(f"Taranan toplam tekil pazar: {len(tekil_maclar)}")
+    print(f"Taranan tekil pazar: {len(tekil_maclar)}")
     
     for mac in tekil_maclar:
         iid = mac.get("iid")
@@ -120,7 +121,6 @@ if __name__ == "__main__":
         pazar = mac.get("n", "Match Odds")
         toplam_para = mac.get("v", 0)
         canli_mi = mac.get("l", 0)
-        durum = "🔴 CANLI" if canli_mi == 1 else "⏳ MAÇ ÖNÜ"
 
         if toplam_para <= 0:
             continue
@@ -133,6 +133,13 @@ if __name__ == "__main__":
             ilk_oran = secenek[2]
             guncel_oran = secenek[3]
 
+            anahtar = f"{iid}_{taraf}"
+            yeni_tarama_paralar[anahtar] = girilen_para
+            
+            # Son 5 dakikada giren taze para
+            eski_para = onceki_tarama.get(anahtar, 0)
+            yeni_giris = (girilen_para - eski_para) if eski_para > 0 else girilen_para
+
             if not (MIN_ORAN <= guncel_oran <= MAX_ORAN):
                 continue
             if ilk_oran <= 0 or guncel_oran >= ilk_oran:
@@ -144,22 +151,30 @@ if __name__ == "__main__":
 
             yuzde = (girilen_para / toplam_para) * 100
             if girilen_para >= gerekli_para and yuzde >= MIN_YUZDE:
-                anahtar = f"{iid}_{taraf}"
-                if anahtar not in bildirilenler:
+                son_bildirilen = bildirilenler.get(anahtar, 0)
+                
+                # İlk kez yakalandıysa VEYA üzerine +3.000 € daha ek giriş olduysa bildir
+                if son_bildirilen == 0 or (girilen_para - son_bildirilen) >= EK_GIRIS_ESIGI:
                     bildirilenler[anahtar] = girilen_para
-                    turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep)
+                    
+                    baslik_durum = "CANLI ANİ GİRİŞ" if canli_mi == 1 else "MAÇ ÖNÜ ANİ GİRİŞ"
+                    ek_etiket = " · EK GİRİŞ" if son_bildirilen > 0 else ""
+                    turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep, canli_mi)
+                    
                     tg_mesaj = (
-                        f"🔥 <b>SİSTEME UYAN PARA GİRİŞİ</b> ({durum})\n\n"
-                        f"⚽ <b>Maç:</b> {mac_adi}\n"
-                        f"🏆 <b>Lig:</b> {ulke} - {lig}\n"
-                        f"🎯 <b>Seçenek:</b> <b>{turkce_tercih}</b>\n"
-                        f"📉 <b>Oran Düşüşü:</b> {ilk_oran} ➔ <b>{guncel_oran}</b> (<b>-%{dusus_yuzdesi:.1f}</b>)\n"
-                        f"💰 <b>Yığılan Para:</b> <b>{girilen_para:,.0f} €</b> / {toplam_para:,.0f} € (<b>%{yuzde:.1f}</b>)"
+                        f"<b>[{baslik_durum}{ek_etiket}]</b>\n"
+                        f"🏆 {ulke} - {lig}\n"
+                        f"⚽ <b>{mac_adi}</b>\n"
+                        f"🎯 <b>{turkce_tercih}</b>\n"
+                        f"💰 Yeni Giriş: <b>+€{yeni_giris:,.0f}</b> (Toplam: €{girilen_para:,.0f} · <b>%{yuzde:.0f}</b>)\n"
+                        f"📉 Oran: {ilk_oran} ➔ <b>{guncel_oran}</b> (<b>-%{dusus_yuzdesi:.1f}</b>)"
                     )
                     telegram_gonder(tg_mesaj)
 
-    if bildirilenler.get("son_nabiz_saati") != saat_etiketi:
-        bildirilenler["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Son taramada {len(tekil_maclar)} pazar incelendi, takip kesintisiz sürüyor.")
+    if hafiza.get("son_nabiz_saati") != saat_etiketi:
+        hafiza["son_nabiz_saati"] = saat_etiketi
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Son taramada {len(tekil_maclar)} pazar incelendi, takip sürüyor.")
 
-    hafiza_kaydet(bildirilenler)
+    hafiza["son_tarama_paralar"] = yeni_tarama_paralar
+    hafiza["bildirilenler"] = bildirilenler
+    hafiza_kaydet(hafiza)
