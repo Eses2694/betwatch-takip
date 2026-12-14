@@ -12,21 +12,14 @@ jobs:
   tara:
     runs-on: ubuntu-latest
     steps:
-      - name: Dosyaları Al
-        uses: actions/checkout@v4
-
-      - name: Python Kur
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Taramayı Çalıştır
-        run: python bot.py
-
-      - name: Hafızayı Kaydet
-        run: |
+      - run: python bot.py
+      - run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add bildirilenler.json || true
-          git commit -m "Hafıza güncellendi" || true
+          git commit -m "Hafiza" || true
           git push || true
