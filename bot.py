@@ -7,8 +7,8 @@ from datetime import datetime, timezone, timedelta
 
 ssl_ayari = ssl._create_unverified_context()
 
-# --- TELEGRAM BİLGİLERİN (Güncel token'ını buraya yazdığından emin ol) ---
-TELEGRAM_TOKEN = "9213280016:AAH3e939elcb01szg_b0swKC9cHSLz-VxdE"
+# Şifreyi güvenli kasadan (GitHub Secrets) otomatik okur
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
 # --- HAFTA İÇİ & HAFTA SONU UYUMLU AKILLI KRİTERLER ---
@@ -41,6 +41,9 @@ def hafiza_kaydet(veri):
         json.dump(veri, f)
 
 def telegram_gonder(mesaj):
+    if not TELEGRAM_TOKEN:
+        print("[Hata]: TELEGRAM_TOKEN kasadan okunamadı!")
+        return
     try:
         ana_sunucu = "https://" + "api." + "telegram.org"
         api_adresi = f"{ana_sunucu}/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -107,7 +110,6 @@ if __name__ == "__main__":
     tekil_maclar = {mac["iid"]: mac for mac in tum_ham_veri}.values()
     print(f"Taranan toplam tekil pazar: {len(tekil_maclar)}")
     
-    bulunan = 0
     for mac in tekil_maclar:
         iid = mac.get("iid")
         mac_adi = mac.get("m", "Bilinmiyor")
@@ -142,7 +144,6 @@ if __name__ == "__main__":
 
             yuzde = (girilen_para / toplam_para) * 100
             if girilen_para >= gerekli_para and yuzde >= MIN_YUZDE:
-                bulunan += 1
                 anahtar = f"{iid}_{taraf}"
                 if anahtar not in bildirilenler:
                     bildirilenler[anahtar] = girilen_para
@@ -157,7 +158,6 @@ if __name__ == "__main__":
                     )
                     telegram_gonder(tg_mesaj)
 
-    # Saat başı sistemin aktif olduğunu bildiren nabız mesajı
     if bildirilenler.get("son_nabiz_saati") != saat_etiketi:
         bildirilenler["son_nabiz_saati"] = saat_etiketi
         telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Son taramada {len(tekil_maclar)} pazar incelendi, takip kesintisiz sürüyor.")
