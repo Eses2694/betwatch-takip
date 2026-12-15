@@ -10,14 +10,15 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- SİSTEM KRİTERLERİ (CANLI + BUGÜN & YARIN MAÇLARI) ---
-MIN_PARA_MS = 15000          # Maç Sonucu için minimum toplam tutar (€)
-MIN_PARA_YAN_PAZAR = 5000    # Alt/Üst ve KG Var için minimum toplam tutar (€)
-MIN_YUZDE = 80.0             # Toplam paranın en az %80'i tek yerde olmalı
-MIN_ORAN = 1.20              # Minimum oynanabilir oran
+# --- DENGELİ VE YÜKSEK BAŞARI ODAKLI KRİTERLER ---
+MIN_PARA_MS = 10000          # Maç Sonucu için minimum 10.000 € (Hafta içi uyumlu)
+MIN_PARA_YAN_PAZAR = 3500    # Alt/Üst ve KG Var için minimum 3.500 € (Daha sık yan pazar)
+MIN_YUZDE = 80.0             # Seçiciliği korumak için %80 yığılma şartı sabit kaldı
+MIN_ORAN_CANLI = 1.45        # Gol sonrası ölü oranları elemek için canlıda 1.45+ şart
+MIN_ORAN_MAC_ONU = 1.30      # Maç önü için 1.30+ oranlar geçerli
 MAX_ORAN = 4.50              # Maksimum oynanabilir oran
 MIN_ORAN_DUSUS_YUZDESI = 5.0 # Oran açılışa göre en az %5 düşmüş olmalı
-EK_GIRIS_ESIGI = 3000        # Önceki taramaya göre en az +3.000 € yeni para girerse EK GİRİŞ atar
+EK_GIRIS_ESIGI = 3000        # Önceki taramaya göre +3.000 € yeni para girerse EK GİRİŞ atar
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -129,7 +130,6 @@ if __name__ == "__main__":
         if toplam_para <= 0:
             continue
 
-        # --- BUGÜN VE YARIN TARİH FİLTRESİ ---
         mac_saat_etiketi = "Canlı"
         if baslangic_utc:
             try:
@@ -137,7 +137,6 @@ if __name__ == "__main__":
                 dt_tr = dt_utc.astimezone(tr_tz)
                 mac_tarihi = dt_tr.date()
                 
-                # Canlı değilse ve maç bugün veya yarın değilse (örn: 18.12 ise) atla!
                 if canli_mi != 1 and mac_tarihi not in (bugun_tarih, yarin_tarih):
                     continue
                     
@@ -147,6 +146,7 @@ if __name__ == "__main__":
                 pass
 
         gerekli_para = MIN_PARA_MS if pazar == "Match Odds" else MIN_PARA_YAN_PAZAR
+        gecerli_min_oran = MIN_ORAN_CANLI if canli_mi == 1 else MIN_ORAN_MAC_ONU
 
         for secenek in mac.get("i", []):
             taraf = secenek[0]
@@ -160,7 +160,7 @@ if __name__ == "__main__":
             eski_para = onceki_tarama.get(anahtar, 0)
             yeni_giris = (girilen_para - eski_para) if eski_para > 0 else girilen_para
 
-            if not (MIN_ORAN <= guncel_oran <= MAX_ORAN):
+            if not (gecerli_min_oran <= guncel_oran <= MAX_ORAN):
                 continue
             if ilk_oran <= 0 or guncel_oran >= ilk_oran:
                 continue
@@ -192,7 +192,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Canlı, Bugün ve Yarın maçları taranıyor.")
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Dengeli filtrelerle tarama kesintisiz sürüyor.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
