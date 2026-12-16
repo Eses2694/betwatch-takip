@@ -89,10 +89,8 @@ if __name__ == "__main__":
     hafiza = hafiza_yukle()
     bildirilenler = hafiza.get("bildirilenler", {})
     
-    # En yüksek hacimli ilk 3 sayfayı (45 maç önü pazarı) tara
-    tum_ham_veri = []
-    for s in:
-        tum_ham_veri.extend(veri_getir(url_olustur(s)))
+    # Üyeliksiz erişime açık en yüksek hacimli 1. sayfayı (15 maç önü pazarı) çek
+    tum_ham_veri = veri_getir(url_olustur(1))
     
     tekil_maclar = {mac["iid"]: mac for mac in tum_ham_veri}.values()
     print(f"Taranan maç önü pazar sayısı: {len(tekil_maclar)}")
