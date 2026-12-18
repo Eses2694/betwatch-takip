@@ -10,19 +10,21 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- YÜKSEK İSABET ODAKLI GÜNCELLENMİŞ KRİTERLER ---
-MIN_PARA_MS = 25000          # Maç Sonucu (MS 1 / MS 2) için minimum hacim (€)
-MIN_PARA_GOL = 1500          # Alt/Üst ve KG Var için 1.500 € (İlk 15'teki fırsatları kaçırmamak için)
-MIN_YUZDE = 78.0             # Tek tarafa yığılma en az %78 olmalı
-MIN_ORAN = 1.40              # 1.40 altı düşük oranları ele
-MAX_ORAN = 4.00              # 4.00 üstü sürpriz oranları ele
-MIN_ORAN_DUSUS_YUZDESI = 3.0 # Oran açılışa göre en az %3 düşmüş olmalı (Sabit oran tuzaklarını eler)
+# --- TUZAK ENGELLEYİCİ KESİN KRİTERLER ---
+MIN_PARA_MAC_ONU_MS = 20000      # Maç önü MS 1 / MS 2 için minimum 20.000 €
+MIN_PARA_MAC_ONU_GOL = 3000      # Maç önü 2.5 Üst / KG Var için minimum 3.000 €
+MIN_YUZDE_MAC_ONU = 82.0         # Maç önü yığılma en az %82 olmalı
+MIN_DUSUS_MAC_ONU = 8.0          # Maç önü oran açılışa göre en az %8 düşmüş olmalı
 
-# Canlı Maç Kalkanları
-CANLI_MAX_GECEN_DAKIKA = 85  # Başlangıçtan 85 dk geçtiyse (yaklaşık 70. dk sonrası) bildirim ATMA!
-CANLI_TAZE_PARA_MS = 5000    # Canlı MS için son 5 dk'da en az +5.000 € taze giriş şart
-CANLI_TAZE_PARA_GOL = 1000   # Canlı Gol pazarı için son 5 dk'da en az +1.000 € taze giriş şart
-EK_GIRIS_ESIGI = 4000        # Bildirilen maça sonradan +4.000 € daha girerse tekrar uyar
+MIN_PARA_CANLI_GOL = 1500        # Canlı Alt/Üst ve KG Var için minimum 1.500 €
+CANLI_TAZE_PARA_GOL = 1000       # Canlıda son 5 dk'da en az +1.000 € taze giriş şart
+MIN_YUZDE_CANLI = 78.0           # Canlıda yığılma en az %78 olmalı
+MIN_DUSUS_CANLI = 4.0            # Canlıda oran en az %4 düşmüş olmalı
+CANLI_MAX_GECEN_DAKIKA = 65      # Başlangıçtan 65 dk geçtiyse (55. dk sonrası) bildirim ATMA!
+
+MIN_ORAN = 1.45                  # 1.45 altı düşük oranları ele
+MAX_ORAN = 3.80                  # 3.80 üstü uçuk oranları ele
+EK_GIRIS_ESIGI = 3000
 
 YASAKLI_KELIMELER = ["friendly", "hazırlık"]
 
@@ -100,7 +102,6 @@ def veri_getir(url):
             return veri.get("data", [])
     except Exception:
         return []
-
 if __name__ == "__main__":
     tr_tz = timezone(timedelta(hours=3))
     tr_simdi = datetime.now(tr_tz)
@@ -138,7 +139,6 @@ if __name__ == "__main__":
         if any(kelime in lig.lower() for kelime in YASAKLI_KELIMELER):
             continue
 
-        # Güvenilir ana pazarlar
         if pazar not in ["Match Odds", "Over/Under 0.5 Goals", "Over/Under 1.5 Goals", "Over/Under 2.5 Goals", "Over/Under 3.5 Goals", "Both teams to Score?"]:
             continue
 
@@ -151,16 +151,15 @@ if __name__ == "__main__":
                 mac_tarihi = dt_tr.date()
                 
                 if canli_mi == 1:
-                    # Başlangıçtan itibaren geçen süreyi hesapla (Devre arası 15 dk dahil)
                     gecen_sure = (tr_simdi - dt_tr).total_seconds() / 60
                     if gecen_sure > CANLI_MAX_GECEN_DAKIKA:
-                        continue  # Maç 70. dakikayı geçtiyse (son dakika 90. dk tuzaklarını) atla!
+                        continue
                     tahmini_dk = int(gecen_sure) if gecen_sure <= 45 else int(gecen_sure - 15)
                     tahmini_dk_etiketi = f" (~{max(1, tahmini_dk)}. dk)"
                 else:
                     if mac_tarihi not in (bugun_tarih, yarin_tarih):
                         continue
-                    if (dt_tr - tr_simdi).total_seconds() / 60 < 15:
+                    if (dt_tr - tr_simdi).total_seconds() / 60 < 20:
                         continue
                     gun_adi = "Bugün" if mac_tarihi == bugun_tarih else "Yarın"
                     mac_saat_etiketi = f"{gun_adi} {dt_tr.strftime('%H:%M')}"
@@ -168,8 +167,14 @@ if __name__ == "__main__":
                 pass
 
         is_ms = (pazar == "Match Odds")
-        gerekli_para = MIN_PARA_MS if is_ms else MIN_PARA_GOL
-        gerekli_canli_taze = CANLI_TAZE_PARA_MS if is_ms else CANLI_TAZE_PARA_GOL
+        if canli_mi == 1:
+            gerekli_para = MIN_PARA_CANLI_GOL
+            gerekli_yuzde = MIN_YUZDE_CANLI
+            gerekli_dusus = MIN_DUSUS_CANLI
+        else:
+            gerekli_para = MIN_PARA_MAC_ONU_MS if is_ms else MIN_PARA_MAC_ONU_GOL
+            gerekli_yuzde = MIN_YUZDE_MAC_ONU
+            gerekli_dusus = MIN_DUSUS_MAC_ONU
 
         for secenek in mac.get("i", []):
             taraf = secenek[0]
@@ -177,7 +182,11 @@ if __name__ == "__main__":
             ilk_oran = secenek[2]
             guncel_oran = secenek[3]
 
-            if is_ms and taraf == "X":
+            if is_ms and taraf not in ["1", "2"]:
+                continue
+            if "Over/Under" in pazar and taraf != "Over":
+                continue
+            if pazar == "Both teams to Score?" and taraf != "Yes":
                 continue
 
             anahtar = f"{iid}_{taraf}"
@@ -189,29 +198,28 @@ if __name__ == "__main__":
             if not (MIN_ORAN <= guncel_oran <= MAX_ORAN):
                 continue
 
-            # Oran açılışa göre en az %3 düşmüş olmalı
             if ilk_oran <= 0 or guncel_oran >= ilk_oran:
                 continue
             dusus_yuzdesi = ((ilk_oran - guncel_oran) / ilk_oran) * 100
-            if dusus_yuzdesi < MIN_ORAN_DUSUS_YUZDESI:
+            if dusus_yuzdesi < gerekli_dusus:
                 continue
 
             yuzde = (girilen_para / toplam_para) * 100
 
-            if girilen_para >= gerekli_para and yuzde >= MIN_YUZDE:
-                if canli_mi == 1 and yeni_giris < gerekli_canli_taze:
+            if girilen_para >= gerekli_para and yuzde >= gerekli_yuzde:
+                if canli_mi == 1 and yeni_giris < CANLI_TAZE_PARA_GOL:
                     continue
 
                 son_bildirilen = bildirilenler.get(anahtar, 0)
                 if son_bildirilen == 0 or (girilen_para - son_bildirilen) >= EK_GIRIS_ESIGI:
                     bildirilenler[anahtar] = girilen_para
                     
-                    durum_baslik = f"🔴 CANLI{tahmini_dk_etiketi}" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
+                    durum_baslik = f"🔴 CANLI GOL SİNYALİ{tahmini_dk_etiketi}" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
                     turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep)
                     yeni_giris_metni = f" (<b>+€{yeni_giris:,.0f} Taze Giriş</b>)" if yeni_giris > 0 else ""
                     
                     tg_mesaj = (
-                        f"<b>{durum_baslik} · {pazar}</b>\n"
+                        f"<b>{durum_baslik}</b>\n"
                         f"🏆 {ulke} - {lig}\n"
                         f"⚽ <b>{mac_adi}</b>\n"
                         f"━━━━━━━━━━━━━━━━━━\n"
@@ -223,7 +231,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> 70. dk kalkanı ve 1.500€ Alt/Üst filtresi devrede.")
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Canlı MS tuzakları kapatıldı; sadece Canlı Gol (ilk 55 dk) ve Sert Maç Önü taraması aktif.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
