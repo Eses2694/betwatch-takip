@@ -10,16 +10,18 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- YANLIŞ SİNYALLERİ ÖNLEYEN YENİ KRİTERLER ---
-MIN_PARA_MS = 25000          # Küçük havuz tuzaklarını önlemek için MS barajı 25.000 € oldu
-MIN_PARA_GOL = 2500          # Alt/Üst ve KG Var sinyallerini kaçırmamak için 2.500 € oldu
+# --- YÜKSEK İSABET ODAKLI GÜNCELLENMİŞ KRİTERLER ---
+MIN_PARA_MS = 25000          # Maç Sonucu (MS 1 / MS 2) için minimum hacim (€)
+MIN_PARA_GOL = 1500          # Alt/Üst ve KG Var için 1.500 € (İlk 15'teki fırsatları kaçırmamak için)
 MIN_YUZDE = 78.0             # Tek tarafa yığılma en az %78 olmalı
 MIN_ORAN = 1.40              # 1.40 altı düşük oranları ele
-MAX_ORAN = 4.20              # Çok uçuk oranları ele
+MAX_ORAN = 4.00              # 4.00 üstü sürpriz oranları ele
+MIN_ORAN_DUSUS_YUZDESI = 3.0 # Oran açılışa göre en az %3 düşmüş olmalı (Sabit oran tuzaklarını eler)
 
-# Canlı maçlarda eski maç önü parasının aldatmasını önleyen "Taze Para" şartı:
-CANLI_TAZE_PARA_MS = 5000    # Canlı MS sinyali için son 5 dk'da en az +5.000 € taze giriş şart!
-CANLI_TAZE_PARA_GOL = 1500   # Canlı Gol sinyali için son 5 dk'da en az +1.500 € taze giriş şart!
+# Canlı Maç Kalkanları
+CANLI_MAX_GECEN_DAKIKA = 85  # Başlangıçtan 85 dk geçtiyse (yaklaşık 70. dk sonrası) bildirim ATMA!
+CANLI_TAZE_PARA_MS = 5000    # Canlı MS için son 5 dk'da en az +5.000 € taze giriş şart
+CANLI_TAZE_PARA_GOL = 1000   # Canlı Gol pazarı için son 5 dk'da en az +1.000 € taze giriş şart
 EK_GIRIS_ESIGI = 4000        # Bildirilen maça sonradan +4.000 € daha girerse tekrar uyar
 
 YASAKLI_KELIMELER = ["friendly", "hazırlık"]
@@ -136,24 +138,32 @@ if __name__ == "__main__":
         if any(kelime in lig.lower() for kelime in YASAKLI_KELIMELER):
             continue
 
-        # Sadece güvenilir ana pazarlar (İlk Yarı ve Beraberlik tuzakları kapalı)
+        # Güvenilir ana pazarlar
         if pazar not in ["Match Odds", "Over/Under 0.5 Goals", "Over/Under 1.5 Goals", "Over/Under 2.5 Goals", "Over/Under 3.5 Goals", "Both teams to Score?"]:
             continue
 
         mac_saat_etiketi = "CANLI"
+        tahmini_dk_etiketi = ""
         if baslangic_utc:
             try:
                 dt_utc = datetime.fromisoformat(baslangic_utc.replace("Z", "+00:00"))
                 dt_tr = dt_utc.astimezone(tr_tz)
                 mac_tarihi = dt_tr.date()
                 
-                if canli_mi != 1 and mac_tarihi not in (bugun_tarih, yarin_tarih):
-                    continue
-                if canli_mi != 1 and (dt_tr - tr_simdi).total_seconds() / 60 < 15:
-                    continue
-                    
-                gun_adi = "Bugün" if mac_tarihi == bugun_tarih else "Yarın"
-                mac_saat_etiketi = f"{gun_adi} {dt_tr.strftime('%H:%M')}"
+                if canli_mi == 1:
+                    # Başlangıçtan itibaren geçen süreyi hesapla (Devre arası 15 dk dahil)
+                    gecen_sure = (tr_simdi - dt_tr).total_seconds() / 60
+                    if gecen_sure > CANLI_MAX_GECEN_DAKIKA:
+                        continue  # Maç 70. dakikayı geçtiyse (son dakika 90. dk tuzaklarını) atla!
+                    tahmini_dk = int(gecen_sure) if gecen_sure <= 45 else int(gecen_sure - 15)
+                    tahmini_dk_etiketi = f" (~{max(1, tahmini_dk)}. dk)"
+                else:
+                    if mac_tarihi not in (bugun_tarih, yarin_tarih):
+                        continue
+                    if (dt_tr - tr_simdi).total_seconds() / 60 < 15:
+                        continue
+                    gun_adi = "Bugün" if mac_tarihi == bugun_tarih else "Yarın"
+                    mac_saat_etiketi = f"{gun_adi} {dt_tr.strftime('%H:%M')}"
             except Exception:
                 pass
 
@@ -179,14 +189,16 @@ if __name__ == "__main__":
             if not (MIN_ORAN <= guncel_oran <= MAX_ORAN):
                 continue
 
-            if ilk_oran <= 0 or guncel_oran > ilk_oran:
+            # Oran açılışa göre en az %3 düşmüş olmalı
+            if ilk_oran <= 0 or guncel_oran >= ilk_oran:
                 continue
-                
-            degisim_yuzdesi = ((guncel_oran - ilk_oran) / ilk_oran) * 100
+            dusus_yuzdesi = ((ilk_oran - guncel_oran) / ilk_oran) * 100
+            if dusus_yuzdesi < MIN_ORAN_DUSUS_YUZDESI:
+                continue
+
             yuzde = (girilen_para / toplam_para) * 100
 
             if girilen_para >= gerekli_para and yuzde >= MIN_YUZDE:
-                # Canlı maçta maç önünden kalan eski parayı elemek için son 5 dk taze giriş şartı!
                 if canli_mi == 1 and yeni_giris < gerekli_canli_taze:
                     continue
 
@@ -194,7 +206,7 @@ if __name__ == "__main__":
                 if son_bildirilen == 0 or (girilen_para - son_bildirilen) >= EK_GIRIS_ESIGI:
                     bildirilenler[anahtar] = girilen_para
                     
-                    durum_baslik = "🔴 CANLI ANI PATLAMASI" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
+                    durum_baslik = f"🔴 CANLI{tahmini_dk_etiketi}" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
                     turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep)
                     yeni_giris_metni = f" (<b>+€{yeni_giris:,.0f} Taze Giriş</b>)" if yeni_giris > 0 else ""
                     
@@ -205,13 +217,13 @@ if __name__ == "__main__":
                         f"━━━━━━━━━━━━━━━━━━\n"
                         f"🎯 <b>{turkce_tercih}</b>{yeni_giris_metni}\n"
                         f"💰 <b>€{girilen_para:,.0f}</b> / €{toplam_para:,.0f} (<b>%{yuzde:.0f}</b>)\n"
-                        f"📉 Oran: {ilk_oran} ➔ <b>{guncel_oran}</b> (<b>{degisim_yuzdesi:.1f}%</b>)"
+                        f"📉 Oran: {ilk_oran} ➔ <b>{guncel_oran}</b> (<b>-%{dusus_yuzdesi:.1f}</b>)"
                     )
                     telegram_gonder(tg_mesaj)
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Yeni korumalı filtreler (MS 25.000€+ / Gol 2.500€+ / Canlı Taze Giriş) devrede.")
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> 70. dk kalkanı ve 1.500€ Alt/Üst filtresi devrede.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
