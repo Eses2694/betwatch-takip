@@ -9,24 +9,28 @@ ssl_ayari = ssl._create_unverified_context()
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
+# Eğer ileride GitHub Secrets içine BETWATCH_COOKIE eklersen otomatik 5 sayfa (150 pazar) tarar!
+BETWATCH_COOKIE = os.environ.get("BETWATCH_COOKIE", "")
 
-# --- CUMARTESİ BÜLTENİ İÇİN OPTİMİZE EDİLMİŞ KRİTERLER ---
-# 1. MAÇ ÖNÜ (MS 1/2 + 2.5 Üst + KG Var)
-MIN_PARA_MAC_ONU_MS = 10000      # 20.000 €'dan 10.000 €'ya çekildi
-MIN_PARA_MAC_ONU_GOL = 2000      # 3.000 €'dan 2.000 €'ya çekildi
-MIN_YUZDE_MAC_ONU = 78.0         # %82'den %78'e çekildi
-MIN_DUSUS_MAC_ONU = 4.0          # %8'den %4'e çekildi
+# --- TÜM BAHİS TÜRLERİ İÇİN OPTİMİZE KRİTERLER ---
+# 1. MAÇ ÖNÜ (MS 1/2 + Alt/Üst + KG Var)
+MIN_PARA_MAC_ONU_MS = 10000      # Maç önü MS 1 / MS 2 için minimum 10.000 €
+MIN_PARA_MAC_ONU_GOL = 1500      # Maç önü Alt/Üst ve KG Var için minimum 1.500 €
+MIN_YUZDE_MAC_ONU = 75.0         # Yığılma en az %75 olmalı
+MIN_DUSUS_MAC_ONU = 1.5          # Oran açılışa göre en az %1.5 düşmüş olmalı
 
-# 2. CANLI (Sadece Alt/Üst ve KG Var - MS 1/2 Kapalı)
-MIN_PARA_CANLI_GOL = 300         # İlk 15'e giren nadir gol pazarlarını kaçırmamak için 300 €
-CANLI_TAZE_PARA_GOL = 150        # Son 5 dk'da +150 € taze giriş yeterli
-MIN_YUZDE_CANLI = 72.0           # Canlıda tek tarafa yığılma en az %72 olmalı
-MIN_DUSUS_CANLI = 1.0            # Canlıda oran en az %1 düşmüş olmalı
-CANLI_MAX_GECEN_DAKIKA = 65      # 55. dk sonrası bildirim ATMA!
+# 2. CANLI (MS 1/2 + Alt/Üst + KG Var - İlk 55 Dakika Korumalı)
+MIN_PARA_CANLI_MS = 15000        # Canlı MS 1 / MS 2 için toplam en az 15.000 €
+CANLI_TAZE_PARA_MS = 4000        # Canlı MS için son 5 dk'da en az +4.000 € taze giriş şart
+MIN_PARA_CANLI_GOL = 300         # Canlı Alt/Üst ve KG Var için minimum 300 €
+CANLI_TAZE_PARA_GOL = 150        # Canlı Gol için son 5 dk'da en az +150 € taze giriş şart
+MIN_YUZDE_CANLI = 75.0           # Canlıda tek tarafa yığılma en az %75 olmalı
+MIN_DUSUS_CANLI = 1.5            # Canlıda oran en az %1.5 düşmüş olmalı
+CANLI_MAX_GECEN_DAKIKA = 65      # Başlangıçtan 65 dk geçtiyse (55. dk sonrası) bildirim ATMA!
 
-MIN_ORAN = 1.38                  # 1.38 altı düşük oranları ele
-MAX_ORAN = 4.00                  # 4.00 üstü uçuk oranları ele
-EK_GIRIS_ESIGI = 2000
+MIN_ORAN = 1.35
+MAX_ORAN = 4.20
+EK_GIRIS_ESIGI = 2500
 
 YASAKLI_KELIMELER = ["friendly", "hazırlık"]
 
@@ -35,6 +39,8 @@ HEADERS = {
     "Accept": "application/json",
     "Referer": "https://betwatch.fr"
 }
+if BETWATCH_COOKIE:
+    HEADERS["Cookie"] = BETWATCH_COOKIE
 
 HAFIZA_DOSYASI = "bildirilenler.json"
 
@@ -83,7 +89,7 @@ def secimi_turkcelestir(pazar, taraf, ev_sahibi, deplasman):
         return "KG VAR" if taraf == "Yes" else "KG YOK"
     return f"{pazar} ➔ {taraf}"
 
-def url_olustur(tip="canli"):
+def url_olustur(tip="canli", sayfa=1, ek_parametre=""):
     tr_saati = datetime.now(timezone(timedelta(hours=3)))
     bugun = tr_saati.strftime("%Y-%m-%d")
     live_param = "true" if tip == "canli" else "false"
@@ -92,8 +98,8 @@ def url_olustur(tip="canli"):
     return (
         f"https://betwatch.fr{yol}?"
         f"live_only={live_param}&prematch_only={prematch_param}&finished_only=false"
-        f"&favorite_only=false&utc=3&step=1&date={bugun}"
-        f"&order_by_time=false&not_countries=&not_leagues="
+        f"&favorite_only=false&utc=3&step={sayfa}&date={bugun}"
+        f"&order_by_time=false&not_countries=&not_leagues={ek_parametre}"
     )
 
 def veri_getir(url):
@@ -117,11 +123,22 @@ if __name__ == "__main__":
     yeni_tarama_paralar = {}
     
     tum_ham_veri = []
-    tum_ham_veri.extend(veri_getir(url_olustur("canli")))
-    tum_ham_veri.extend(veri_getir(url_olustur("mac_onu")))
+    # Cookie varsa 5 sayfa (150 pazar), yoksa izin verilen 1. sayfa + gol odaklı sorgular
+    maks_sayfa = 5 if BETWATCH_COOKIE else 1
+    
+    for s in range(1, maks_sayfa + 1):
+        tum_ham_veri.extend(veri_getir(url_olustur("canli", s)))
+        tum_ham_veri.extend(veri_getir(url_olustur("mac_onu", s)))
+        
+    # Üyeliksiz modda Alt/Üst ve KG pazarlarını yakalamak için ekstra filtreli sorgular
+    if not BETWATCH_COOKIE:
+        tum_ham_veri.extend(veri_getir(url_olustur("canli", 1, "&markets=Over%2FUnder")))
+        tum_ham_veri.extend(veri_getir(url_olustur("mac_onu", 1, "&markets=Over%2FUnder")))
+        tum_ham_veri.extend(veri_getir(url_olustur("canli", 1, "&markets=Both+teams+to+Score%3F")))
+        tum_ham_veri.extend(veri_getir(url_olustur("mac_onu", 1, "&markets=Both+teams+to+Score%3F")))
     
     tekil_maclar = {mac["iid"]: mac for mac in tum_ham_veri}.values()
-    print(f"Taranan toplam tekil pazar: {len(tekil_maclar)}")
+    print(f"Taranan toplam benzersiz pazar: {len(tekil_maclar)}")
     
     for mac in tekil_maclar:
         iid = mac.get("iid")
@@ -141,12 +158,17 @@ if __name__ == "__main__":
         if any(kelime in lig.lower() for kelime in YASAKLI_KELIMELER):
             continue
 
-        if canli_mi == 1:
-            if pazar not in ["Over/Under 0.5 Goals", "Over/Under 1.5 Goals", "Over/Under 2.5 Goals", "Over/Under 3.5 Goals", "Both teams to Score?"]:
-                continue
-        else:
-            if pazar not in ["Match Odds", "Over/Under 2.5 Goals", "Both teams to Score?"]:
-                continue
+        # Tüm ana ve gol pazarları açık
+        izinli_pazarlar = [
+            "Match Odds", 
+            "Over/Under 0.5 Goals", 
+            "Over/Under 1.5 Goals", 
+            "Over/Under 2.5 Goals", 
+            "Over/Under 3.5 Goals", 
+            "Both teams to Score?"
+        ]
+        if pazar not in izinli_pazarlar:
+            continue
 
         mac_saat_etiketi = "CANLI"
         tahmini_dk_etiketi = ""
@@ -174,11 +196,13 @@ if __name__ == "__main__":
 
         is_ms = (pazar == "Match Odds")
         if canli_mi == 1:
-            gerekli_para = MIN_PARA_CANLI_GOL
+            gerekli_para = MIN_PARA_CANLI_MS if is_ms else MIN_PARA_CANLI_GOL
+            gerekli_taze = CANLI_TAZE_PARA_MS if is_ms else CANLI_TAZE_PARA_GOL
             gerekli_yuzde = MIN_YUZDE_CANLI
             gerekli_dusus = MIN_DUSUS_CANLI
         else:
             gerekli_para = MIN_PARA_MAC_ONU_MS if is_ms else MIN_PARA_MAC_ONU_GOL
+            gerekli_taze = 0
             gerekli_yuzde = MIN_YUZDE_MAC_ONU
             gerekli_dusus = MIN_DUSUS_MAC_ONU
 
@@ -213,19 +237,19 @@ if __name__ == "__main__":
             yuzde = (girilen_para / toplam_para) * 100
 
             if girilen_para >= gerekli_para and yuzde >= gerekli_yuzde:
-                if canli_mi == 1 and yeni_giris < CANLI_TAZE_PARA_GOL:
+                if canli_mi == 1 and yeni_giris < gerekli_taze:
                     continue
 
                 son_bildirilen = bildirilenler.get(anahtar, 0)
                 if son_bildirilen == 0 or (girilen_para - son_bildirilen) >= EK_GIRIS_ESIGI:
                     bildirilenler[anahtar] = girilen_para
                     
-                    durum_baslik = f"🔴 CANLI GOL SİNYALİ{tahmini_dk_etiketi}" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
+                    durum_baslik = f"🔴 CANLI SİNYAL{tahmini_dk_etiketi}" if canli_mi == 1 else f"⏳ MAÇ ÖNÜ ({mac_saat_etiketi})"
                     turkce_tercih = secimi_turkcelestir(pazar, taraf, ev, dep)
                     yeni_giris_metni = f" (<b>+€{yeni_giris:,.0f} Taze Giriş</b>)" if yeni_giris > 0 else ""
                     
                     tg_mesaj = (
-                        f"<b>{durum_baslik}</b>\n"
+                        f"<b>{durum_baslik} · {pazar}</b>\n"
                         f"🏆 {ulke} - {lig}\n"
                         f"⚽ <b>{mac_adi}</b>\n"
                         f"━━━━━━━━━━━━━━━━━━\n"
@@ -237,7 +261,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Cumartesi esnek filtreleri (Maç Önü 10.000€ / %4 düşüş) aktif.")
+        telegram_gonder(f"🟢 <b>Bulut Botu Aktif ({tr_simdi.strftime('%H:%M')}):</b> Tüm bahis türleri ({len(tekil_maclar)} benzersiz pazar) taranıyor.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
