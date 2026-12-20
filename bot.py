@@ -10,24 +10,24 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- LAY TUZAĞI ENGELLEYİCİ & İLK YARI CANLI KRİTERLERİ ---
-# 1. MAÇ ÖNÜ (MS 1/2 + 2.5 Üst + KG Var)
-MIN_PARA_MAC_ONU_MS = 25000      # Küçük hacim manipülasyonunu önlemek için 25.000 €
-MIN_PARA_MAC_ONU_GOL = 3000      # 2.5 Üst / KG Var için 3.000 €
-MIN_YUZDE_MAC_ONU = 82.0         # En az %82 tek tarafa yığılma
-MIN_DUSUS_MAC_ONU = 8.0          # Lay tuzağını elemek için en az %8 sert oran düşüşü şart!
+# --- DENGELİ CANLI & MAÇ ÖNÜ KRİTERLERİ ---
+# 1. MAÇ ÖNÜ
+MIN_PARA_MAC_ONU_MS = 15000      # Maç önü MS 1 / MS 2 için 15.000 €
+MIN_PARA_MAC_ONU_GOL = 2500      # Maç önü 2.5 Üst / KG Var için 2.500 €
+MIN_YUZDE_MAC_ONU = 78.0         # En az %78 tek tarafa yığılma
+MIN_DUSUS_MAC_ONU = 4.0          # Oran açılışa göre en az %4 düşmüş olmalı
 
-# 2. CANLI (SADECE İLK 38 DAKİKA - İKİNCİ YARI GECİKME TUZAKLARI KAPALI)
-CANLI_MAX_DAKIKA = 38            # Sadece maçın ilk 38 dakikasında sinyal verir!
-MIN_PARA_CANLI_MS = 15000        # Canlı MS 1/2 için toplam 15.000 €
-CANLI_TAZE_MS = 2500             # Son 5 dk'da en az +2.500 € taze giriş şart
-MIN_PARA_CANLI_GOL = 500         # Canlı Gol (Üst / KG Var) için 500 €
-CANLI_TAZE_GOL = 250             # Son 5 dk'da en az +250 € taze giriş şart
-MIN_YUZDE_CANLI = 78.0           # Canlıda en az %78 yığılma
-MIN_DUSUS_CANLI = 5.0            # Canlıda en az %5 sert oran düşüşü şart!
+# 2. CANLI (İlk 55-60 Dakika Açık, Son 30 Dakika Kapalı)
+CANLI_MAX_DAKIKA = 65            # Başlangıçtan 65 dk geçtiyse (55. dk sonrası) bildirim ATMA!
+MIN_PARA_CANLI_MS = 10000        # Canlı MS 1/2 için toplam 10.000 €
+CANLI_TAZE_MS = 2000             # Son 5 dk'da en az +2.000 € taze giriş şart
+MIN_PARA_CANLI_GOL = 400         # Canlı Gol (Üst / KG Var) için 400 €
+CANLI_TAZE_GOL = 150             # Son 5 dk'da en az +150 € taze giriş şart
+MIN_YUZDE_CANLI = 75.0           # Canlıda en az %75 yığılma
+MIN_DUSUS_CANLI = 2.0            # Canlıda en az %2 oran düşüşü şart
 
-MIN_ORAN = 1.55                  # 1.55 altı düşük oranları ele (Gol sonrası ölü oranlar gelmez)
-MAX_ORAN = 3.50                  # 3.50 üstü sürpriz oranları ele
+MIN_ORAN = 1.38                  # 1.38 altı ölü oranları ele
+MAX_ORAN = 3.80                  # 3.80 üstü uçuk oranları ele
 EK_GIRIS_ESIGI = 4000
 
 YASAKLI_KELIMELER = ["friendly", "hazırlık"]
@@ -118,7 +118,6 @@ if __name__ == "__main__":
     bildirilenler = hafiza.get("bildirilenler", {})
     yeni_tarama_paralar = {}
     
-    # Hem Canlı hem Maç Önü (MS + Alt/Üst + KG Var) ayrı sorgularla çekilir
     tum_ham_veri = []
     for tip in ["canli", "mac_onu"]:
         tum_ham_veri.extend(veri_getir(url_olustur(tip)))
@@ -166,11 +165,10 @@ if __name__ == "__main__":
                 
                 if canli_mi == 1:
                     gecen_sure = (tr_simdi - dt_tr).total_seconds() / 60
-                    # SADECE İLK 38 DAKİKA! (İkinci yarı gecikmeli gol tuzakları engellendi)
                     if gecen_sure > CANLI_MAX_DAKIKA:
                         continue
-                    tahmini_dk = max(1, int(gecen_sure))
-                    mac_saat_etiketi = f"~{tahmini_dk}. dk"
+                    tahmini_dk = int(gecen_sure) if gecen_sure <= 45 else int(gecen_sure - 15)
+                    mac_saat_etiketi = f"~{max(1, tahmini_dk)}. dk"
                 else:
                     if mac_tarihi not in (bugun_tarih, yarin_tarih):
                         continue
@@ -214,11 +212,9 @@ if __name__ == "__main__":
             eski_para = onceki_tarama.get(anahtar, 0)
             yeni_giris = (girilen_para - eski_para) if eski_para > 0 else 0
 
-            # Oynanabilir oran kontrolü (1.55 - 3.50 arası)
             if not (MIN_ORAN <= guncel_oran <= MAX_ORAN):
                 continue
 
-            # Lay tuzağı kontrolü: Oran sert şekilde düşmüş olmalı!
             if ilk_oran <= 0 or guncel_oran >= ilk_oran:
                 continue
             dusus_yuzdesi = ((ilk_oran - guncel_oran) / ilk_oran) * 100
@@ -249,7 +245,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bot Aktif ({tr_simdi.strftime('%H:%M')}):</b> Canlı (İlk 38 dk) ve Maç Önü (%8+ sert düşüş) sade mod devrede.")
+        telegram_gonder(f"🟢 <b>Bot Aktif ({tr_simdi.strftime('%H:%M')}):</b> Dengeli ayarlar (Canlı 55. dk sınırı & 1.38+ oran) aktif.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
