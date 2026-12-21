@@ -10,15 +10,16 @@ ssl_ayari = ssl._create_unverified_context()
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = "955499131"
 
-# --- DENGELİ CANLI & MAÇ ÖNÜ KRİTERLERİ (TÜM PAZARLAR DAHİL) ---
+# --- DENGELİ CANLI & MAÇ ÖNÜ KRİTERLERİ (ERKEN İLK YARI GÜNCELLEMELİ) ---
 # 1. MAÇ ÖNÜ
 MIN_PARA_MAC_ONU_MS = 15000      # Maç önü MS 1 / MS 2 için 15.000 €
 MIN_PARA_MAC_ONU_GOL = 2000      # Alt/Üst, KG Var ve İlk Yarı pazarları için 2.000 €
 MIN_YUZDE_MAC_ONU = 78.0         # En az %78 tek tarafa yığılma
 MIN_DUSUS_MAC_ONU = 4.0          # Oran açılışa göre en az %4 düşmüş olmalı
 
-# 2. CANLI (İlk 55-60 Dakika Açık, Son 30 Dakika Kapalı)
+# 2. CANLI (İlk Yarı Max 22. Dk, Maç Geneli Max 55-60. Dk)
 CANLI_MAX_DAKIKA = 65            # Başlangıçtan 65 dk geçtiyse bildirim ATMA!
+ILK_YARI_MAX_DAKIKA = 22         # İlk yarı pazarları (İY 0.5/1.5 Üst) sadece ilk 22 dk içinde gelir!
 MIN_PARA_CANLI_MS = 10000        # Canlı MS 1/2 için toplam 10.000 €
 CANLI_TAZE_MS = 2000             # Son 5 dk'da en az +2.000 € taze giriş şart
 MIN_PARA_CANLI_GOL = 350         # Canlı Gol ve İlk Yarı pazarları için 350 €
@@ -184,8 +185,8 @@ if __name__ == "__main__":
                     gecen_sure = (tr_simdi - dt_tr).total_seconds() / 60
                     if gecen_sure > CANLI_MAX_DAKIKA:
                         continue
-                    # İlk yarı pazarlarıysa maç 38. dakikayı geçmişse ele
-                    if ("Half" in pazar) and gecen_sure > 38:
+                    # İlk yarı pazarlarıysa maç 22. dakikayı geçmişse ele!
+                    if ("Half" in pazar) and gecen_sure > ILK_YARI_MAX_DAKIKA:
                         continue
                     tahmini_dk = int(gecen_sure) if gecen_sure <= 45 else int(gecen_sure - 15)
                     mac_saat_etiketi = f"~{max(1, tahmini_dk)}. dk"
@@ -219,7 +220,6 @@ if __name__ == "__main__":
             ilk_oran = secenek[2]
             guncel_oran = secenek[3]
 
-            # Beraberlik (X) ve Alt/KG Yok tuzaklarını ele; aktif yönlere odaklan
             if pazar in ["Match Odds", "Half Time"] and taraf not in ["1", "2"]:
                 continue
             if ("Over/Under" in pazar or "First Half Goals" in pazar) and taraf != "Over":
@@ -266,7 +266,7 @@ if __name__ == "__main__":
 
     if hafiza.get("son_nabiz_saati") != saat_etiketi:
         hafiza["son_nabiz_saati"] = saat_etiketi
-        telegram_gonder(f"🟢 <b>Bot Aktif ({tr_simdi.strftime('%H:%M')}):</b> İY 0.5/1.5 Üst, İY 1/2, MS 1/2 ve Maç Üst/KG pazarları taranıyor.")
+        telegram_gonder(f"🟢 <b>Bot Aktif ({tr_simdi.strftime('%H:%M')}):</b> Erken İlk Yarı (22. dk sınırı) ve tüm pazarlar aktif.")
 
     hafiza["son_tarama_paralar"] = yeni_tarama_paralar
     hafiza["bildirilenler"] = bildirilenler
